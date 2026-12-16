@@ -5,11 +5,11 @@ on:
     branches:
       - master
   schedule:
-    - cron: '20 5 * * *'
+    - cron: '17 5 * * *'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   actions: write
   pages: write
   id-token: write
@@ -28,31 +28,39 @@ jobs:
       - name: Checkout Satis configuration
         uses: actions/checkout@v6
 
+      - name: Cache Satis metadata
+        uses: actions/cache@v5
+        with:
+          path: .satis-cache
+          key: satis-cache-${{ hashFiles('satis.json') }}
+          restore-keys: |
+            satis-cache-
+
       - name: Build Satis
         run: |
-          mkdir -p output
+          mkdir -p output .satis-cache
           docker run --rm \
             -v ${{ github.workspace }}:/build \
+            -e SATIS_CACHE_DIR=/build/.satis-cache \
             -e COMPOSER_AUTH='{"github-oauth": {"github.com": "${{ secrets.MY_SATIS_TOKEN }}"}}' \
             composer/satis /bin/sh -c "git config --global --add safe.directory /build && php /satis/bin/satis build satis.json output"
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
-        if: success()
         with:
           path: ./output
 
       - name: Deploy to GitHub Pages
         id: deployment
-        if: success()
         uses: actions/deploy-pages@v5
 
       - name: Delete old workflow runs
+        if: always()
         run: |
-          RUNS_TO_DELETE=$(gh run list --json databaseId | jq -r '.[3:].[] | .databaseId')
-          
-          for run_id in $RUNS_TO_DELETE; do
-            gh run delete "$run_id"
-          done
+          gh run list \
+            --workflow="Deploy Satis to Pages" \
+            --status=completed \
+            --json databaseId \
+            --jq '.[3:][].databaseId' | xargs -r -n1 gh run delete
         env:
           GH_TOKEN: ${{ github.token }}
